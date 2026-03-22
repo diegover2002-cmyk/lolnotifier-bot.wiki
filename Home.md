@@ -2,9 +2,10 @@
 
 Telegram bot that tracks League of Legends players — personal accounts and pro players — using the Riot Games API. Sends rich match notifications with KDA, CS, gold, damage, and vision stats.
 
-**Repo:** https://github.com/diegover2002-cmyk/lolnotifier-bot  
-**Version:** v3.0.0  
+**Repo:** https://github.com/diegover2002-cmyk/lolnotifier-bot
+**Version:** v5.2.0
 **Tests:** 78 passing · 0 failing
+**Infrastructure:** Azure Function App (Consumption) + CosmosDB + Key Vault
 
 ---
 
@@ -12,7 +13,7 @@ Telegram bot that tracks League of Legends players — personal accounts and pro
 
 ### 🏗️ Architecture & Design
 - [[Architecture]] — Module map, async lifecycle, data flow diagrams
-- [[Data-Model]] — SQLite schema v2, all fields and behaviors
+- [[Data-Model]] — CosmosDB containers, field descriptions
 - [[Message-Templates]] — All Telegram message formats with examples
 
 ### 🔑 Riot API
@@ -22,12 +23,15 @@ Telegram bot that tracks League of Legends players — personal accounts and pro
 - [[Test-Coverage]] — 78 unit tests breakdown by file, what's covered and what's not
 
 ### ☁️ Deployment
-- [[Azure-Deployment]] — Terraform modules, step-by-step Azure deploy, Checkov security checks
-- [[CICD-Workflow]] — Conceptual CI/CD pipeline, branching strategy, release tagging
-- [[Release-Plan]] — Pre-release checklist, migration phases, rollback plan
+- [[Azure-Deployment]] — Terraform modules, Azure infrastructure, secrets management
+- [[CICD-Workflow]] — GitHub Actions pipelines, branching strategy, release tagging
+- [[Release-Plan]] — Version history, release checklist, roadmap
+
+### 🛡️ Security & Compliance
+- [[Security-Compliance]] — MCSB compliance posture, exceptions registry, CI/CD security stack
 
 ### 🔮 Roadmap
-- [[Future-Improvements]] — Short/medium/long term roadmap, production key upgrade path
+- [[Future-Improvements]] — Short/medium/long term roadmap, OIDC federation, production key upgrade
 
 ---
 
@@ -66,3 +70,14 @@ python main.py
 | `spectator/v5` — live game | ⚠️ 403 on Dev Key |
 
 All ⚠️ features activate automatically on production key upgrade — no code changes needed.
+
+## CI/CD Status
+
+| Workflow | Trigger | Status |
+|---|---|---|
+| CI | PR → main/develop | ✅ Active |
+| CodeQL | PR + weekly | ✅ Active |
+| Terraform PR | PR touching terraform/ | ✅ Active |
+| Terraform Apply | Push to main | ✅ Active |
+| Release | Tag v*.*.* | ✅ Active |
+| Compliance Report | Push to main + weekly | ✅ Active |
