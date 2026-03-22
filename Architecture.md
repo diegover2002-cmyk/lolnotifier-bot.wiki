@@ -30,7 +30,7 @@
 
      ┌──────────────┐    ┌──────────────┐    ┌──────────────┐
      │  database.py │    │   stats.py   │    │ formatter.py │
-     │  (aiosqlite) │    │  (pure math) │    │ (pure text)  │
+     │  (CosmosDB)  │    │  (pure math) │    │ (pure text)  │
      └──────────────┘    └──────────────┘    └──────────────┘
 ```
 
@@ -41,7 +41,7 @@
 ```
 asyncio.run(main())
   │
-  ├── await init_db()                    # create tables, run migrations
+  ├── await init_db()                    # CosmosDB client init
   │
   ├── Application.builder().build()      # python-telegram-bot
   │
@@ -102,7 +102,7 @@ poll_users() / poll_pros()
 ```
 player_stats(update, context)
   │
-  ├── get_user(DB_PATH, user_id)          # fetch PUUID from DB
+  ├── get_user(user_id)                  # fetch PUUID from CosmosDB
   │
   ├── get_match_history_ids(..., count=5) # last 5 match IDs
   │
@@ -136,9 +136,17 @@ player_stats(update, context)
 | `poller.py` | ✅ | ❌ | Background polling loop |
 | `riot_api.py` | ✅ | ❌ | HTTP client for Riot API |
 | `riot_account.py` | ✅ | ❌ | account/v1 resolution |
-| `database.py` | ✅ | ❌ | SQLite read/write |
+| `database.py` | ✅ | ❌ | CosmosDB read/write |
 | `stats.py` | ❌ | ✅ | Math over match data |
 | `formatter.py` | ❌ | ✅ | String formatting |
 | `pro_players.py` | ❌ | ✅ | Static dataset |
 | `config.py` | ✅ | ❌ | Env var loading |
 | `logging_setup.py` | ✅ | ❌ | Logger configuration |
+
+---
+
+## Azure Deployment Architecture
+
+On Azure, the bot runs as an **Azure Function App** (Consumption Y1) triggered by a **Logic App** scheduler every 5 minutes. Persistence is handled by **Azure CosmosDB** (serverless). Secrets are stored in **Azure Key Vault** and accessed via Key Vault references in app settings.
+
+See [[Azure-Deployment]] for full infrastructure details.

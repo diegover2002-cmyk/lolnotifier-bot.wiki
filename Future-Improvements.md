@@ -1,31 +1,87 @@
 # Future Improvements
 
-## Short Term
+## P1 — OIDC Federation (High Priority)
 
-### Production Key Features
-Once a production Riot API key is obtained, these features activate with no code changes:
+Replace `client-secret` authentication with **workload identity federation** (OIDC) for GitHub Actions → Azure.
 
-- **Summoner level** — `get_summoner_by_puuid()` already implemented, returns `None` on dev key
-- **Ranked tier / LP** — needs `league/v4` handler wired to `/rank` command
-- **Live game detection** — needs `spectator/v5` handler wired to `/live` command
-- **Champion mastery** — needs `champion-mastery/v4` handler wired to `/mastery` command
+**Benefits:**
+- Eliminates `ARM_CLIENT_SECRET` from GitHub Secrets
+- Enables Key Vault firewall `default_action = "Deny"` (resolves EXC-001)
+- Unblocks `azure/login` upgrade to v3 native OIDC
+- Reduces attack surface — no long-lived credentials
 
-### Database Integration Tests
-`database.py` has no unit tests. Add tests using an in-memory SQLite database:
+**Implementation:**
+```bash
+az ad app federated-credential create \
+  --id <app-id> \
+  --parameters '{"name":"github-actions","issuer":"https://token.actions.githubusercontent.com","subject":"repo:diegover2002-cmyk/lolnotifier-bot:ref:refs/heads/main","audiences":["api://AzureADTokenExchange"]}'
+```
+
+Then update `release.yml` and `terraform.yml` to use `client-id` + `tenant-id` + `subscription-id` without `client-secret`.
+
+---
+
+## P2 — Production Key Upgrade
+
+When a production Riot API key is obtained, these features activate with **no code changes**:
+
+| Feature | Endpoint | Status |
+|---|---|---|
+| Summoner level | `summoner/v4` | Implemented, returns `None` on dev key |
+| Ranked tier / LP | `league/v4` | Needs `/rank` command handler |
+| Live game detection | `spectator/v5` | Needs `/live` command handler |
+| Champion mastery | `champion-mastery/v4` | Needs `/mastery` command handler |
+
+**Key rotation:**
+```bash
+az keyvault secret set \
+  --vault-name kv-lolnotifier-dev-h4dx \
+  --name riot-api-key \
+  --value "<prod_key>"
+```
+
+No restart needed — Key Vault reference picks up the new value automatically.
+
+---
+
+## P3 — Premium Plan Migration
+
+Upgrade to **Function App EP1** + **provisioned CosmosDB** to resolve platform exceptions:
+
+| Exception | Resolved by |
+|---|---|
+| EXC-002 (storage network) | EP1 VNet integration |
+| EXC-003 (CosmosDB public) | Private endpoint on provisioned tier |
+| EXC-006 (func public access) | EP1 VNet integration |
+| EXC-007 (zone redundancy) | EP1 zone-redundant deployment |
+
+**Estimated cost increase:** +$150-200/month — not justified for dev portfolio.
+
+---
+
+## P4 — Database Integration Tests
+
+`database.py` has no unit tests. Add tests using CosmosDB emulator or mocked client:
 
 ```python
-import aiosqlite
-from database import init_db, set_user_summoner, get_user
+from unittest.mock import AsyncMock, patch
+from database import get_user, set_user_summoner
 
 async def test_set_and_get_user():
-    async with aiosqlite.connect(":memory:") as db:
-        await init_db(":memory:")
-        await set_user_summoner(":memory:", 123, "Caps#EUW", "euw1", ...)
-        user = await get_user(":memory:", 123)
+    with patch("database.get_container") as mock_container:
+        mock_container.return_value.upsert_item = AsyncMock()
+        mock_container.return_value.read_item = AsyncMock(return_value={
+            "user_id": "123", "game_name": "Caps", ...
+        })
+        await set_user_summoner("123", "Caps#EUW", "euw1", ...)
+        user = await get_user("123")
         assert user["game_name"] == "Caps"
 ```
 
-### `/rank` Command
+---
+
+## P5 — `/rank` Command
+
 Aggregate stats for all tracked pros and display a ranked leaderboard:
 
 ```
@@ -34,71 +90,12 @@ Aggregate stats for all tracked pros and display a ranked leaderboard:
 
 ---
 
-## Medium Term
+## P6 — Multi-language Support
 
-### Persistent PUUID Cache
-Currently PUUIDs are stored in the DB after first resolution. If a player changes their Riot ID, the PUUID becomes stale. Add a periodic re-validation job that re-resolves PUUIDs for players not seen in 7 days.
-
-### Multi-language Support
-The bot currently sends messages in Spanish. Add a `language` column to `users` and a `locale` parameter to all formatter functions to support English and other languages.
-
-### Webhook Mode
-Currently uses long polling (`updater.start_polling()`). For production deployment, switch to webhook mode:
-
-```python
-await app.run_webhook(
-    listen="0.0.0.0",
-    port=8443,
-    webhook_url=f"https://{DOMAIN}/{TELEGRAM_TOKEN}",
-)
-```
-
-### Docker Deployment
-A `Dockerfile` and `docker-compose.yml` are already present. Remaining work:
-- Mount `.env` as a Docker secret instead of a file
-- Add a health check endpoint
-- Configure log volume persistence
+Add a `language` field to the `users` container and a `locale` parameter to all formatter functions to support English alongside Spanish.
 
 ---
 
-## Long Term
+## P7 — Rate Limit Budget Tracking
 
-### Conceptual CI/CD Plan
-
-> This section describes a CI/CD pipeline that could be implemented when the project moves to production. No GitHub Actions are currently active.
-
-**Proposed pipeline (GitHub Actions):**
-
-```yaml
-# On every push to main:
-1. Lint (flake8 / ruff)
-2. Type check (mypy)
-3. Unit tests (pytest tests/ — 78 tests, no credentials needed)
-4. Build Docker image
-5. Push to container registry (on tag only)
-
-# On pull requests:
-1. Lint + type check
-2. Unit tests
-3. Block merge if any test fails
-```
-
-**Why functional tests are excluded from CI:**
-- Require real Riot API key (Dev Key expires every 24h)
-- Require real Telegram bot token
-- Results depend on live game state (match history changes)
-- Run manually before releases: `python functional_test_suite.py`
-
-**Secrets in CI:**
-- `TELEGRAM_TOKEN` and `RIOT_API_KEY` would be stored as GitHub Actions secrets
-- Never printed in logs (`::add-mask::` annotation)
-
-### Performance Monitoring
-Add a simple metrics endpoint (or log-based metrics) tracking:
-- Poll cycle duration
-- API error rate by endpoint
-- Notification delivery success rate
-- Cache hit rate for PUUID lookups
-
-### Rate Limit Budget Tracking
 Track remaining rate limit budget using Riot API response headers (`X-Rate-Limit-Count`, `X-App-Rate-Limit`) and dynamically adjust `RATE_LIMIT_DELAY` instead of using a fixed value.
