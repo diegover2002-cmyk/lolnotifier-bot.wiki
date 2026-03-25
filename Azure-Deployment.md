@@ -1,193 +1,106 @@
-# Azure Deployment Guide
+# Azure Deployment
 
-## Architecture Overview
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Azure Resource Group                         │
-│                  rg-lolnotifier-{env}                           │
-│                                                                 │
-│  ┌──────────────────┐    ┌──────────────────────────────────┐   │
-│  │   Key Vault      │    │     Container App Environment    │   │
-│  │  kv-lolnotifier  │◄───│                                  │   │
-│  │                  │    │  ┌────────────────────────────┐  │   │
-│  │  telegram-token  │    │  │   Container App (bot)      │  │   │
-│  │  riot-api-key    │    │  │   ca-lolnotifier-{env}     │  │   │
-│  │  telegram-chat-id│    │  │                            │  │   │
-│  └──────────────────┘    │  │  Managed Identity ─────────┼──┘   │
-│                          │  │  reads secrets from KV     │      │
-│  ┌──────────────────┐    │  └────────────┬───────────────┘      │
-│  │  Storage Account │    │               │                      │
-│  │  File Share      │◄───┼───────────────┘ /app/data mount      │
-│  │  /lolnotifier.db │    └──────────────────────────────────┘   │
-│  └──────────────────┘                                           │
-│                                                                 │
-│  ┌──────────────────┐                                           │
-│  │ Application      │    Logs, traces, exception alerts         │
-│  │ Insights         │◄── from bot via connection string env var  │
-│  └──────────────────┘                                           │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-## Terraform Module Structure
+## Architecture
 
 ```
-terraform/
-├── main.tf                          # Root: wires all modules
-├── variables.tf                     # Input variables
-├── outputs.tf                       # Output values
-├── modules/
-│   ├── container_app/               # Azure Container App (bot runtime)
-│   │   ├── main.tf
-│   │   ├── variables.tf
-│   │   └── outputs.tf
-│   ├── keyvault/                    # Azure Key Vault (secrets)
-│   │   ├── main.tf
-│   │   ├── variables.tf
-│   │   └── outputs.tf
-│   ├── storage/                     # Azure Storage (SQLite persistence)
-│   │   ├── main.tf
-│   │   ├── variables.tf
-│   │   └── outputs.tf
-│   └── monitoring/                  # Application Insights + alerts
-│       ├── main.tf
-│       ├── variables.tf
-│       └── outputs.tf
-└── environments/
-    ├── dev/
-    │   ├── main.tf
-    │   └── terraform.tfvars.example
-    └── prod/
-        └── main.tf                  # Has remote backend configured
+rg-lolnotifier-dev
+├── Function App (Python 3.11, Consumption Y1)
+│   ├── System-assigned Managed Identity → Key Vault Secrets User
+│   ├── App settings: KV references (no plaintext secrets)
+│   └── TELEGRAM_TOKEN, RIOT_API_KEY, TELEGRAM_CHAT_ID, COSMOSDB_CONNECTION_STRING
+├── Key Vault (kv-lolnotifier-dev-{suffix})
+│   ├── soft delete: 7 days, purge protection: enabled
+│   ├── RBAC authorization only
+│   └── network ACL: Deny + AzureServices bypass
+├── CosmosDB Serverless (cosmos-lolnotifier-dev-{suffix})
+│   └── DB: lolnotifier → users, pro_players, match_history (TTL 90d)
+├── Storage Account (stlolnotifier-dev-{suffix})
+│   └── File Share: lolnotifier-data (Function App runtime)
+├── Logic App Scheduler
+│   ├── System-assigned Managed Identity
+│   └── POST /api/poll every 5 min → Function App (ManagedServiceIdentity auth)
+└── Log Analytics + App Insights (90 day retention)
+
+rg-lolnotifier-tfstate (separate)
+└── stlolnotifiertfstate / container: tfstate
 ```
 
 ---
 
-## Prerequisites
+## Automated Deploy (GitHub Actions)
 
-1. Azure CLI installed and logged in: `az login`
-2. Terraform >= 1.6 installed
-3. An Azure subscription with Contributor access
-4. Docker image built and pushed to a registry (GitHub Container Registry or Azure Container Registry)
+Every push to `main` runs `.github/workflows/terraform.yml`:
+
+1. Checkov IaC scan
+2. Fetch runner public IP → `TF_VAR_allowed_ip_rules`
+3. `terraform init` (remote backend)
+4. `terraform apply -auto-approve`
 
 ---
 
-## Step-by-Step Deployment
-
-### 1. Build and push the Docker image
+## Manual Deploy
 
 ```bash
-# From lolnotifier/ directory
-docker build -t ghcr.io/<your-github-user>/lolnotifier-bot:v3.0.0 .
-docker push ghcr.io/<your-github-user>/lolnotifier-bot:v3.0.0
-```
+cd terraform/
 
-### 2. Create Terraform state storage (one-time, manual)
+export ARM_CLIENT_ID="<sp_client_id>"
+export ARM_CLIENT_SECRET="<sp_client_secret>"
+export ARM_TENANT_ID="<tenant_id>"
+export ARM_SUBSCRIPTION_ID="<subscription_id>"
+export TF_VAR_telegram_token="<token>"
+export TF_VAR_riot_api_key="<key>"
+export TF_VAR_telegram_chat_id="<chat_id>"
 
-```bash
-az group create --name rg-lolnotifier-tfstate --location westeurope
+terraform init \
+  -backend-config="resource_group_name=rg-lolnotifier-tfstate" \
+  -backend-config="storage_account_name=stlolnotifiertfstate" \
+  -backend-config="container_name=tfstate" \
+  -backend-config="key=lolnotifier.tfstate"
 
-az storage account create \
-  --name stlolnotifiertfstate \
-  --resource-group rg-lolnotifier-tfstate \
-  --sku Standard_LRS \
-  --min-tls-version TLS1_2
-
-az storage container create \
-  --name tfstate \
-  --account-name stlolnotifiertfstate
-```
-
-### 3. Set secrets as environment variables (never in tfvars)
-
-```bash
-export TF_VAR_telegram_token="<your_telegram_token>"
-export TF_VAR_riot_api_key="<your_riot_api_key>"
-export TF_VAR_telegram_chat_id="<your_chat_id>"
-```
-
-### 4. Deploy dev environment
-
-```bash
-cd terraform/environments/dev
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-### 5. Verify deployment
-
-```bash
-# Check Container App is running
-az containerapp show \
-  --name ca-lolnotifier-dev \
-  --resource-group rg-lolnotifier-dev \
-  --query "properties.latestRevisionFqdn"
-
-# Tail logs
-az containerapp logs show \
-  --name ca-lolnotifier-dev \
-  --resource-group rg-lolnotifier-dev \
-  --follow
+terraform apply
 ```
 
 ---
 
-## Secret Rotation
-
-Secrets are stored in Key Vault with `lifecycle { ignore_changes = [value] }` — Terraform will not overwrite them after initial creation. To rotate:
+## Rotating the Riot Dev Key
 
 ```bash
 az keyvault secret set \
-  --vault-name kv-lolnotifier-prod \
+  --vault-name kv-lolnotifier-dev-<suffix> \
   --name riot-api-key \
   --value "<new_key>"
 ```
 
-The Container App picks up the new value on next restart (or trigger a revision):
-
-```bash
-az containerapp revision restart \
-  --name ca-lolnotifier-prod \
-  --resource-group rg-lolnotifier-prod \
-  --revision <revision-name>
-```
+No Terraform re-apply needed.
 
 ---
 
-## Security Checklist (Checkov)
+## MCSB Security Posture
 
-Run Checkov against the Terraform modules before applying:
-
-```bash
-pip install checkov
-checkov -d terraform/ --framework terraform
-```
-
-Key checks that should pass:
-- `CKV_AZURE_42` — Key Vault soft delete enabled ✅
-- `CKV_AZURE_109` — Key Vault purge protection enabled ✅
-- `CKV_AZURE_33` — Storage account uses HTTPS only ✅
-- `CKV_AZURE_3` — Storage account minimum TLS 1.2 ✅
-- `CKV_AZURE_190` — Container App uses managed identity ✅
-
----
-
-## Cost Estimate (Dev Key usage)
-
-| Resource | SKU | Estimated monthly cost |
-|---|---|---|
-| Container App | 0.25 vCPU / 0.5 GB | ~$5–10 |
-| Key Vault | Standard | ~$0.03/10k ops |
-| Storage Account | Standard LRS, 1 GB | ~$0.02 |
-| Application Insights | Pay-per-use, 30d retention | ~$0–2 |
-| **Total** | | **~$7–15/month** |
+| Control | Status |
+|---|---|
+| Key Vault soft delete + purge protection | ✅ |
+| Key Vault RBAC + network ACL Deny | ✅ |
+| Key Vault audit logs → Log Analytics | ✅ |
+| Secret expiration dates | ✅ |
+| Storage HTTPS only + TLS 1.2 | ✅ |
+| Function App HTTPS + Managed Identity | ✅ |
+| Secrets via KV references (no plaintext) | ✅ |
+| TELEGRAM_CHAT_ID via KV reference | ✅ |
+| CosmosDB encryption at rest + diagnostic logs | ✅ |
+| Logic App Managed Identity auth | ✅ |
+| Log Analytics + App Insights 90d retention | ✅ |
 
 ---
 
-## Dev Key Considerations on Azure
+## Cost Estimate
 
-- Dev Key expires every 24 hours — the bot handles 401 gracefully (returns `None`, no crash)
-- To renew: update the Key Vault secret `riot-api-key` and restart the Container App revision
-- `POLL_INTERVAL=300` (5 min) keeps well within Dev Key rate limits even on Azure
-- Single Container App replica (`max_replicas = 1`) prevents duplicate notifications from concurrent instances
+| Resource | Est. monthly |
+|---|---|
+| Function App (Y1 Consumption) | ~$0–5 |
+| CosmosDB (Serverless) | ~$0–2 |
+| Key Vault | ~$0.03 |
+| Storage Account | ~$0.02 |
+| Log Analytics | ~$0–3 |
+| Logic App | ~$0 |
+| **Total** | **~$2–10** |

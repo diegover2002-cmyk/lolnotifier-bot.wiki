@@ -1,10 +1,10 @@
 # LoLNotifierBot Wiki
 
-Telegram bot that tracks League of Legends players — personal accounts and pro players — using the Riot Games API. Sends rich match notifications with KDA, CS, gold, damage, and vision stats.
+Telegram bot that tracks League of Legends matches for personal accounts and pro players. Deployed on **Azure Function App** with secrets in Key Vault, data in CosmosDB, and full CI/CD via GitHub Actions.
 
-**Repo:** https://github.com/diegover2002-cmyk/lolnotifier-bot  
-**Version:** v3.0.0  
-**Tests:** 78 passing · 0 failing
+**Version:** v5.2.0  
+**Tests:** 78 passing · 0 failing  
+**Azure:** Function App (Python 3.11, Consumption Y1)
 
 ---
 
@@ -12,34 +12,30 @@ Telegram bot that tracks League of Legends players — personal accounts and pro
 
 ### 🏗️ Architecture & Design
 - [[Architecture]] — Module map, async lifecycle, data flow diagrams
-- [[Data-Model]] — SQLite schema v2, all fields and behaviors
+- [[Data-Model]] — SQLite (local) + CosmosDB (Azure) schema
 - [[Message-Templates]] — All Telegram message formats with examples
 
 ### 🔑 Riot API
-- [[Dev-Key-Constraints]] — Rate limits, blocked endpoints, upgrade path to production key
+- [[Dev-Key-Constraints]] — Rate limits, blocked endpoints, upgrade path
 
 ### 🧪 Testing
-- [[Test-Coverage]] — 78 unit tests breakdown by file, what's covered and what's not
+- [[Test-Coverage]] — 78 unit tests breakdown by file
 
 ### ☁️ Deployment
-- [[Azure-Deployment]] — Terraform modules, step-by-step Azure deploy, Checkov security checks
-- [[CICD-Workflow]] — Conceptual CI/CD pipeline, branching strategy, release tagging
-- [[Release-Plan]] — Pre-release checklist, migration phases, rollback plan
-
-### 🔮 Roadmap
-- [[Future-Improvements]] — Short/medium/long term roadmap, production key upgrade path
+- [[Azure-Deployment]] — Terraform modules, Azure architecture, MCSB posture
+- [[CICD-Workflow]] — CI/CD pipelines, branching strategy, release process
 
 ---
 
-## Quick Start
+## Quick Start (local)
 
 ```bash
-git clone https://github.com/diegover2002-cmyk/lolnotifier-bot.git
+git clone https://github.com/<user>/lolnotifier-bot.git
 cd lolnotifier-bot
 python -m venv .venv && .venv\Scripts\activate
 pip install -r requirements.txt
 pip install python-telegram-bot==20.7
-cp .env.example .env   # fill in TELEGRAM_TOKEN and RIOT_API_KEY
+cp .env.example .env   # fill in TELEGRAM_TOKEN, RIOT_API_KEY, TELEGRAM_CHAT_ID
 python main.py
 ```
 
@@ -53,6 +49,7 @@ python main.py
 | `/toggle` | Enable or pause notifications |
 | `/add_pro GameName#TAG region` | Track a pro player |
 | `/list_pros` | List all tracked pros |
+| `/remove_pro <id>` | Remove a pro by ID |
 | `/load_pros` | Load the 28-player official dataset |
 
 ## Dev Key Status
@@ -66,3 +63,15 @@ python main.py
 | `spectator/v5` — live game | ⚠️ 403 on Dev Key |
 
 All ⚠️ features activate automatically on production key upgrade — no code changes needed.
+
+## Azure Infrastructure
+
+| Resource | Name | Purpose |
+|---|---|---|
+| Function App | `func-lolnotifier-dev-{suffix}` | Bot runtime |
+| Key Vault | `kv-lolnotifier-dev-{suffix}` | Secrets |
+| CosmosDB | `cosmos-lolnotifier-dev-{suffix}` | Production database |
+| Storage Account | `stlolnotifier-dev-{suffix}` | Function App runtime |
+| Logic App | `logic-lolnotifier-scheduler-dev` | Poll trigger every 5 min |
+| Log Analytics | `log-lolnotifier-dev` | Logs + audit (90 days) |
+| App Insights | `appi-lolnotifier-dev` | Telemetry + alerts |
